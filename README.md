@@ -1,5 +1,7 @@
 ﻿# Estimación de precios de alquiler temporario en Buenos Aires (Airbnb)
 
+**Integrantes:** Aitzol Rivera, Paula Tapias, Ekhi Ugarte y Gari Garcia.
+
 Proyecto para la asignatura (aprendizaje automático / ciencia de datos) usando datos públicos de Inside Airbnb para CABA. La idea fue probar un modelo de regresión para estimar el **precio publicado por noche** (`price`, en ARS) a partir de la información del anuncio.
 
 Importante: el precio que usamos es el precio publicado en el anuncio (no el precio final pagado ni una tasación "real").
