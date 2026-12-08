@@ -27,7 +27,7 @@ Importante: el precio que usamos es el precio publicado en el anuncio (no el pre
 ## Qué hicimos
 
 - Carga y exploración del dataset (nulos, outliers, distribución de precios y cobertura por barrio).
-- Limpieza de datos (remoción de 6 columnas con fuga directa, extracción con Regex de `bathrooms_text`) y creación de variables interpretables.
+- Limpieza de datos (remoción de 6 columnas con fuga, extracción con Regex de `bathrooms_text`) y creación de variables interpretables.
 - Comparación de modelos manuales (`DummyRegressor` mediana, `Ridge` y `Random Forest`) frente a **AutoML** con **FLAML** (`time_budget=60s`, 6 familias evaluadas), todos comparados mediante **validación cruzada de 5 folds** sobre entrenamiento para elegir el ganador sin mirar `test`.
 - Evaluación única del modelo ganador en `test`, análisis de errores por tramo de precio, tipo de habitación y barrio, e importancia de variables por permutación (*permutation importance*).
 
@@ -50,8 +50,11 @@ Resultado final en `test` (modelo ganador):
 
 ## Comentario rápido sobre los resultados
 
-- El modelo mejora claramente al baseline (reduce el CV MAE en un 34,0%) y supera a los tres modelos manuales en validación cruzada. Según *permutation importance*, las variables más influyentes son `accommodates` (+6.641 ARS), `latitude` (+5.566 ARS), `bathrooms_num` (+4.994 ARS), `availability_30` (+4.505 ARS), `minimum_nights` (+4.031 ARS) y `bedrooms` (+3.137 ARS).
-- El error no es uniforme entre segmentos: en los tramos **medio** (21,67% MAPE) y **alto** (22,26% MAPE) funciona mucho mejor que en el tramo **económico** (52,49% MAPE, esperable al optimizar MAE en pesos lineales) y en **lujo** (34,62% MAPE, donde pesan factores no tabulados).
+- El modelo mejora al baseline (reduce el CV MAE en un 34,0%) y supera por un margen pequeño (3,0%) a los modelos manuales en validación cruzada. Según *permutation importance*, las variables más influyentes son `accommodates` (+6.641 ARS), `latitude` (+5.566 ARS), `bathrooms_num` (+4.994 ARS), `availability_30` (+4.505 ARS), `minimum_nights` (+4.031 ARS) y `bedrooms` (+3.137 ARS).
+- El error no es uniforme entre segmentos: en los tramos **medio** (21,67% MAPE) y **alto** (22,26% MAPE) funciona mejor que en el tramo **económico** (52,49% MAPE, esperable al optimizar MAE en pesos lineales) y en **lujo** (34,62% MAPE, donde pesan factores no tabulados).
+- La ventaja de FLAML es indicativa: su CV MAE es el mínimo de varias configuraciones evaluadas y no se reportó test de significancia ni desvío por fold.
+- Con el split aleatorio, el 60,5% de las filas de `test` tienen un anfitrión que también aparece en `train` (el 63,4% de los anuncios pertenecen a anfitriones con más de una propiedad), así que las métricas miden generalización a nuevos anuncios, no a anfitriones nuevos.
+- `price` corresponde a una cotización para fechas concretas (septiembre de 2026 a septiembre de 2027); alrededor del 25,7% de las cotizaciones tienen descuento y el 3,26% precio mensual.
 - Como el dataset corresponde a un único corte temporal, el trabajo se plantea como un prototipo académico y no como un sistema listo para producción.
 
 ## Cómo ejecutar el notebook

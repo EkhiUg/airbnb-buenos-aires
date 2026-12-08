@@ -6,7 +6,7 @@ Diciembre de 2026
 
 ## Resumen
 
-Este informe documenta el desarrollo de un proyecto de aprendizaje automático de principio a fin para estimar el precio publicado por noche (`price`, en ARS) de anuncios de alquiler temporario en la Ciudad Autónoma de Buenos Aires (CABA). A partir del corte público de Inside Airbnb de septiembre de 2026 (29.753 anuncios y 90 columnas), se realizó un análisis exploratorio exhaustivo, se eliminaron columnas con fuga directa de información y se conservaron 27.138 registros en el rango operativo 25.000–900.000 ARS.
+Este informe documenta el desarrollo de un proyecto de aprendizaje automático de principio a fin para estimar el precio publicado por noche (`price`, en ARS) de anuncios de alquiler temporario en la Ciudad Autónoma de Buenos Aires (CABA). A partir del corte público de Inside Airbnb de septiembre de 2026 (29.753 anuncios y 90 columnas), se realizó un análisis exploratorio detallado, se eliminaron columnas con fuga de información y se conservaron 27.138 registros en el rango operativo 25.000–900.000 ARS.
 
 Se construyó un pipeline reproducible libre de *data leakage* y se compararon tres modelos manuales (`DummyRegressor` mediana, `Ridge` y `Random Forest`) frente a una búsqueda automatizada **AutoML con FLAML** (6 familias de algoritmos exploradas con validación cruzada de 5 folds). Seleccionando el modelo ganador estrictamente por **CV MAE** sin tocar el conjunto de prueba, **AutoML (FLAML — XGBoost)** obtuvo el mejor desempeño en validación cruzada (**35.029 ARS**, reduciendo el error un 34,0% respecto del baseline). En la evaluación única final sobre `test` alcanzó un **MAE de 35.512 ARS**, un **MAPE de 29,15%**, un **RMSE de 62.173 ARS** y un **$R^2$ de 0,535**. El análisis de *permutation importance* confirmó que capacidad (`accommodates`), ubicación (`latitude`), cantidad de baños (`bathrooms_num`) y disponibilidad (`availability_30`) son los principales factores predictivos. Por último, se incluye un **Apéndice de problemas encontrados** (técnicos, metodológicos y de trabajo en equipo).
 
@@ -41,7 +41,7 @@ La variable objetivo `price` venía formateada como texto (`"$186,530.00"`) y pr
 
 | Estadístico (`price` crudo) | Valor (ARS) | Observación |
 | :--- | ---: | :--- |
-| Mínimo | 246,59 | Probable error de moneda o carga de prueba |
+| Mínimo | 246,59 | Probable error de carga (todas las cotizaciones están en ARS) |
 | Percentil 25 | 79.498,50 | Inicio del rango masivo |
 | Mediana (P50) | 106.393,00 | Referencia central del mercado |
 | Media | 277.767,00 | 2,61 veces la mediana (fuerte sesgo) |
@@ -63,7 +63,7 @@ Cuarenta y siete de las 90 columnas presentaban valores faltantes: **14 columnas
 
 *Figura 2. Top 22 columnas con mayor proporción de valores faltantes y umbral de descarte del 50%.*
 
-Además, la auditoría del esquema 2026 de Inside Airbnb detectó **6 columnas con fuga directa del target** (*target leakage*): `price_quote_price_per_night` (correlación = **1,0000**, coincidencia exacta del **100%** con `price`), `price_quote_total_price` (correlación = 0,6242), `estimated_revenue_l365d` (ingresos derivados del precio) y las columnas auxiliares `price_quote_raw`, `price_quote_checkin_date` y `price_quote_checkout_date`. Todas se excluyeron antes del modelado.
+Además, la auditoría del esquema 2026 de Inside Airbnb detectó **6 columnas con fuga del target** (*target leakage*): cuatro con fuga directa —`price_quote_price_per_night` (correlación = **1,0000**, coincidencia exacta del **100%** con `price`), `price_quote_total_price` (correlación = 0,6242), `estimated_revenue_l365d` (ingresos derivados del precio) y `price_quote_raw`— y dos auxiliares que describen la misma cotización (`price_quote_checkin_date` y `price_quote_checkout_date`). Todas se excluyeron antes del modelado.
 
 ### 2.3 Distribución geográfica y por tipo de habitación
 
@@ -77,9 +77,9 @@ En el rango limpio aparecen **47 barrios**, con una marcada concentración: **Pa
 
 ### 3.1 Limpieza y selección de atributos
 
-Sobre los 29.753 registros iniciales se descartaron 2.119 filas sin precio, 219 por debajo de 25.000 ARS y 277 por encima de 900.000 ARS, conservando **27.138 anuncios** (98,21% de los registros con precio). También se eliminaron 37 columnas inútiles o riesgosas (16 con >50% nulos, 6 con fuga directa y 15 identificadores/URLs/constantes) y se acotaron valores extremos de `minimum_nights` (1–365), `maximum_nights` (1–1125) y `bathrooms_num` (0–15).
+Sobre los 29.753 registros iniciales se descartaron 2.119 filas sin precio, 219 por debajo de 25.000 ARS y 277 por encima de 900.000 ARS, conservando **27.138 anuncios** (98,21% de los registros con precio). También se eliminaron 37 columnas inútiles o riesgosas (16 con >50% nulos, 6 con fuga y 15 identificadores/URLs/constantes) y se acotaron valores extremos de `minimum_nights` (1–365), `maximum_nights` (1–1125) y `bathrooms_num` (0–15).
 
-A partir de la información limpia se construyeron 4 atributos derivados simples y se rescató la información de baños mediante expresiones regulares sobre `bathrooms_text` (tratando explícitamente `Half-bath` como `0,5`, `No bathroom` como `0` y generando `is_shared_bath` con **0 textos fallidos**):
+A partir de la información limpia se construyeron 4 atributos derivados simples y se rescató la información de baños mediante expresiones regulares sobre `bathrooms_text` (contemplando las 48 variantes del dataset crudo —42 en el subconjunto modelado—, tratando `Half-bath` como `0,5`, `No bathroom` como `0` y generando `is_shared_bath` con **0 textos fallidos**):
 
 | Grupo | Variables utilizadas (16 numéricas + 3 categóricas = 19 en total) |
 | :--- | :--- |
@@ -96,7 +96,7 @@ Los datos se dividieron en **80% entrenamiento (21.710 filas)** y **20% test (5.
 
 ### 4.1 Criterio de evaluación
 
-Dado el sesgo positivo del precio, se adoptó **MAE (ARS)** como métrica principal por ser directamente interpretable en dinero y robusta frente a outliers extremos. Se reportan además **MAPE (%)** para contrastar errores relativos entre segmentos baratos y caros, **RMSE (ARS)** como diagnóstico de errores grandes en la cola alta y **$R^2$** como referencia de varianza explicada. El modelado se realizó directamente en escala original (ARS) acotando predicciones a `>= 1 ARS` para evitar indefiniciones en el MAPE.
+Dado el sesgo positivo del precio, se adoptó **MAE (ARS)** como métrica principal por ser directamente interpretable en dinero y robusta frente a outliers extremos. Se reportan además **MAPE (%)** para contrastar errores relativos entre segmentos baratos y caros, **RMSE (ARS)** como diagnóstico de errores grandes en la cola alta y **$R^2$** como referencia de varianza explicada (Hastie et al., 2009). El modelado se realizó directamente en escala original (ARS) acotando predicciones a `>= 1 ARS` para evitar indefiniciones en el MAPE.
 
 ### 4.2 Modelos manuales (baselines)
 
@@ -106,13 +106,13 @@ Como referencia controlada se entrenaron tres modelos de complejidad creciente m
 | :--- | :--- | :--- |
 | `Baseline mediana` | `DummyRegressor(strategy="median")` | Piso mínimo (la mediana minimiza MAE para un predictor constante) |
 | `Ridge` | Regresión lineal con regularización L2 (`alpha=1`) | Referencia lineal interpretable sobre variables escaladas |
-| `Random Forest` | 100 árboles, `min_samples_leaf=3`, semilla 42 | Referencia no lineal capaz de capturar interacciones |
+| `Random Forest` | 100 árboles, `min_samples_leaf=3`, semilla 42 (Breiman, 2001) | Referencia no lineal capaz de capturar interacciones |
 
 ### 4.3 Búsqueda automatizada con AutoML (FLAML)
 
 Para explorar de forma sistemática algoritmos de *gradient boosting* y ensambles junto con sus hiperparámetros, se utilizó **FLAML** (*Fast and Lightweight AutoML*, Wang et al., 2021). A diferencia de una búsqueda en grilla exhaustiva, FLAML emplea una estrategia de optimización adaptativa guiada por costo computacional (CFO / BlendSearch): comienza evaluando configuraciones económicas de múltiples familias de algoritmos y concentra el presupuesto de tiempo en las ramas que muestran mayor reducción de error por segundo invertido.
 
-Para que la comparación con los modelos manuales fuera estrictamente justa y libre de sesgo de selección, se configuró FLAML con **la misma métrica (`mae`) y el mismo esquema de validación cruzada de 5 folds** sobre entrenamiento (`eval_method="cv"`, `n_splits=5`, `time_budget=60` segundos, semilla 42). Durante el presupuesto asignado, FLAML exploró **6 familias distintas de algoritmos**:
+Para que la comparación con los modelos manuales fuera lo más homogénea posible, se configuró FLAML con **la misma métrica (`mae`) y el mismo esquema de validación cruzada de 5 folds** sobre entrenamiento (`eval_method="cv"`, `n_splits=5`, `time_budget=60` segundos, semilla 42). Durante el presupuesto asignado, FLAML exploró **6 familias distintas de algoritmos**:
 
 | Orden | Familia evaluada por FLAML | Mejor CV MAE (5-fold, ARS) | Diferencia vs. ganador |
 | :---: | :--- | ---: | ---: |
@@ -143,6 +143,10 @@ La selección final se realizó **exclusivamente comparando el CV MAE (5 folds)*
 | `Baseline mediana` (`DummyRegressor`) | 53.096,78 | 42,08 | −0,06 | 0,0% |
 
 El salto principal se produce al pasar de modelos lineales (`Ridge`, 40.928 ARS) a modelos basados en árboles (`Random Forest`, 36.117 ARS), evidenciando relaciones no lineales e interacciones entre ubicación, capacidad y tipología. **AutoML (FLAML — `xgboost`)** obtuvo el menor CV MAE (**35.029 ARS**), mejorando en **1.089 ARS (−3,0%)** a Random Forest y en **18.068 ARS (−34,0%)** al baseline de la mediana, por lo que fue seleccionado como modelo final.
+
+Esta comparación debe leerse con cautela. El CV MAE de FLAML corresponde al mínimo de varias configuraciones evaluadas, mientras que cada modelo manual es una especificación única; por eso la ventaja de 3,0% sobre Random Forest es optimista para AutoML. Tampoco se reportó el desvío por fold ni un test de significancia, de modo que la diferencia puede no ser estable. La propia familia `rf` de FLAML (44.958 ARS) quedó por debajo del Random Forest manual (36.117 ARS), lo que confirma que ambos entornos no son estrictamente equivalentes: cambian los hiperparámetros, los folds y el tratamiento del preprocesamiento.
+
+En particular, el `ColumnTransformer` se ajustó una vez sobre todo `X_train` antes de la validación cruzada interna de FLAML, mientras que los modelos manuales reajustan el pipeline completo dentro de cada fold. Esto no involucra a `test`, pero puede hacer que el CV de FLAML sea algo optimista.
 
 ### 5.2 Evaluación única final en `test`
 
@@ -180,7 +184,7 @@ Para auditar en qué se apoya el modelo ganador de forma interpretable sobre las
 
 *Figura 5. Top 12 variables más influyentes sobre el MAE del modelo ganador (permutation importance en test).*
 
-El orden tiene pleno sentido de negocio: el tamaño/capacidad (`accommodates`, `bathrooms_num`, `bedrooms`) y la ubicación fina (`latitude`, `longitude`, `dist_obelisco_km`) dominan la estimación. Destaca especialmente **`bathrooms_num`** en el 3.° lugar (+4.994 ARS), validando el valor práctico de haber rescatado `bathrooms_text` mediante expresiones regulares cuando la columna numérica original venía 100% vacía.
+El orden es consistente con la intuición del negocio: el tamaño/capacidad (`accommodates`, `bathrooms_num`, `bedrooms`) y la ubicación fina (`latitude`, `longitude`, `dist_obelisco_km`) dominan la estimación. Debe interpretarse con cautela porque `latitude`, `longitude` y `dist_obelisco_km` están correlacionadas y se reparten la importancia, igual que `accommodates`, `bedrooms` y `bathrooms_num`; el orden exacto no es estable. Destaca especialmente **`bathrooms_num`** en el 3.° lugar (+4.994 ARS), lo que respalda el valor práctico de haber rescatado `bathrooms_text` mediante expresiones regulares cuando la columna numérica original venía 100% vacía.
 
 ## 6. Análisis de errores por segmento
 
@@ -225,25 +229,26 @@ Los barrios con mayor error relativo corresponden mayormente a zonas con pocos c
 
 ## 7. Limitaciones y líneas de mejora
 
-Con el fin de interpretar correctamente el alcance de los resultados y orientar futuras iteraciones, se destacan cinco limitaciones principales junto con sus vías de mejora:
+Con el fin de interpretar correctamente el alcance de los resultados y orientar futuras iteraciones, se destacan seis limitaciones principales junto con sus vías de mejora:
 
 1. **Corte temporal único y dinámica en ARS:** los datos corresponden exclusivamente a septiembre de 2026. Incorporar múltiples cortes mensuales permitiría evaluar estabilidad frente a inflación y estacionalidad turística mediante validación temporal.
-2. **Precio publicado vs. precio de transacción:** el target refleja la tarifa anunciada por el anfitrión y no necesariamente el precio efectivamente reservado.
+2. **Precio publicado, no precio de transacción:** el target refleja la tarifa anunciada por el anfitrión y no necesariamente el precio efectivamente reservado. Además, `price` no es una tarifa base única: corresponde a una cotización para fechas concretas (entre septiembre de 2026 y septiembre de 2027); alrededor del 25,7% de las cotizaciones incluyen descuento y el 3,26% tienen precio mensual. El modelo aprende esa mezcla y no necesariamente el precio de una noche arbitraria.
 3. **Cobertura acotada (25.000–900.000 ARS):** el modelo no está calibrado fuera de este intervalo y tiende a mostrar mayor error porcentual en el tramo económico; una mejora directa consiste en entrenar con transformación logarítmica del objetivo (`log1p(price)`) para equilibrar errores relativos.
-4. **Variables dependientes del historial y partición por anfitrión:** `number_of_reviews`, `review_scores_rating` y `availability_30` pueden faltar en anuncios recién publicados; asimismo, agrupar la partición por `host_id` (`GroupKFold`) permitiría medir estrictamente la generalización hacia anfitriones nunca vistos.
+4. **Partición aleatoria y fuga por anfitrión:** en el subconjunto limpio hay 13.414 anfitriones y el 63,4% de los anuncios pertenecen a anfitriones con más de una propiedad (hasta 178 por anfitrión). Con el split aleatorio, el 60,5% de las filas de `test` corresponden a anfitriones que también aparecen en `train`, por lo que las métricas miden generalización a nuevos anuncios, no a anfitriones nuevos. Una partición con `GroupShuffleSplit`/`GroupKFold` por `host_id` daría una estimación más conservadora. Además, `number_of_reviews`, `review_scores_rating` y `availability_30` pueden faltar en anuncios recién publicados.
 5. **Información no estructurada fuera del alcance actual:** atributos visuales (fotos), texto de descripciones y detalle fino de *amenities* probablemente expliquen buena parte de la varianza residual (especialmente en el segmento de lujo).
+6. **Uso responsable:** el modelo es una referencia exploratoria, no una herramienta de fijación automática de precios. Sus errores son mayores en el tramo económico (52,5% MAPE) y en habitaciones compartidas o privadas (48,6% y 45,9%), por lo que usarlo sin supervisión podría perjudicar a anuncios de menor precio; además, se trabajó con datos públicos y se descartaron identificadores personales.
 
 ## 8. Conclusiones
 
-El proyecto demuestra que es posible construir, con un conjunto compacto de 19 variables interpretables y un pipeline libre de fugas, un modelo predictivo sólido para estimar precios publicados de alquiler temporario en CABA. El contraste metodológico dejó tres aprendizajes claros:
+El proyecto muestra que es posible construir, con un conjunto compacto de 19 variables interpretables y un pipeline libre de fugas, un modelo predictivo razonable para estimar precios publicados de alquiler temporario en CABA. El contraste metodológico dejó tres aprendizajes claros:
 
-- **AutoML aporta valor real con bajo costo de implementación:** en 60 segundos de búsqueda con validación cruzada de 5 folds, **FLAML** evaluó seis familias de algoritmos y seleccionó una configuración regularizada de **XGBoost** que superó tanto a los baselines (`DummyRegressor` y `Ridge`) como a `Random Forest`, alcanzando un **MAE en `test` de 35.512 ARS** (−34% frente al baseline), un **MAPE de 29,15%** y un **$R^2$ de 0,535**.
-- **La calidad de los datos pesa más que la complejidad del algoritmo:** eliminar las 6 columnas con fuga directa, acotar precios corruptos/de bloqueo y rescatar `bathrooms_num` con Regex tuvo un impacto decisivo (confirmado por *permutation importance*, donde `bathrooms_num` fue la 3.ª variable más influyente).
-- **El desempeño varía por segmento:** el modelo funciona muy bien en el núcleo del mercado (tramos medio y alto, ~22% MAPE), mientras que las mayores mejoras futuras pasarán por modelar en escala logarítmica, sumar cortes temporales e incorporar señales de texto/imágenes.
+- **AutoML ofrece una mejora modesta con bajo costo de implementación:** en 60 segundos de búsqueda con validación cruzada de 5 folds, **FLAML** evaluó seis familias de algoritmos y seleccionó una configuración regularizada de **XGBoost** que mejoró a los baselines (`DummyRegressor` y `Ridge`) y, por un margen pequeño (3,0% de CV MAE), a `Random Forest`, alcanzando un **MAE en `test` de 35.512 ARS** (−34% frente al baseline), un **MAPE de 29,15%** y un **$R^2$ de 0,535**. La ventaja sobre Random Forest debe tomarse como indicativa: no se evaluó significancia estadística ni se reportó dispersión por fold.
+- **La preparación de los datos tuvo un impacto decisivo:** eliminar las 6 columnas con fuga, acotar precios corruptos/de bloqueo y rescatar `bathrooms_num` con Regex tuvo un efecto importante (respaldado por *permutation importance*, donde `bathrooms_num` fue la 3.ª variable más influyente).
+- **El desempeño varía por segmento:** el modelo funciona razonablemente bien en el núcleo del mercado (tramos medio y alto, ~22% MAPE), mientras que las mayores mejoras futuras pasarán por modelar en escala logarítmica, sumar cortes temporales e incorporar señales de texto/imágenes.
 
 ## 9. Reproducibilidad
 
-Todo el código, el dataset y la documentación están disponibles en el repositorio de GitHub: **`https://github.com/EkhiUg/airbnb-buenos-aires`**. El experimento se ejecutó de principio a fin en un kernel limpio con **Python 3.14**, `pandas 3.1.2`, `numpy 2.5.5`, `scikit-learn 1.9.1`, `FLAML 2.8.0` y semilla fija (`RANDOM_STATE = 42`). Las dependencias mínimas se encuentran declaradas en `requirements.txt` y las instrucciones paso a paso para crear el entorno virtual y ejecutar `notebooks/proyecto_avm_alquileres.ipynb` están detalladas en `README.md`.
+Todo el código, el dataset y la documentación están disponibles en el repositorio de GitHub: **`https://github.com/EkhiUg/airbnb-buenos-aires`**. El experimento se ejecutó de principio a fin en un kernel limpio con **Python 3.14**, `pandas 3.1.2`, `numpy 2.5.5`, `scikit-learn 1.9.1`, `FLAML 2.8.0` y semilla fija (`RANDOM_STATE = 42`). Las versiones exactas de las dependencias están fijadas en `requirements.txt` y las instrucciones paso a paso para crear el entorno virtual y ejecutar `notebooks/proyecto_avm_alquileres.ipynb` están detalladas en `README.md`. La búsqueda de FLAML está acotada por `time_budget=60` segundos, por lo que el resultado exacto puede variar levemente entre ejecuciones; la semilla fija reduce, pero no elimina, esa variabilidad.
 
 ## Apéndice A. Problemas encontrados durante el proyecto
 
@@ -253,12 +258,12 @@ A continuación se documentan los principales problemas técnicos, metodológico
 
 - **Precio en formato texto y 2.119 valores faltantes (7,12%):** `price` llegaba como cadena (`"$186,530.00"`). Al ser la variable objetivo, se limpiaron símbolos y comas, se convirtió a numérico y se descartaron las filas sin precio en lugar de imputar etiquetas artificiales.
 - **Outliers extremos y precios de bloqueo:** aparecieron registros desde 246 ARS hasta 160,5 millones de ARS/noche en habitaciones comunes, inflando el RMSE **37,3 veces**. Se acotó el rango operativo a **25.000–900.000 ARS** (conservando el 98,2% de los anuncios con precio) y se priorizó MAE sobre RMSE.
-- **`bathrooms` 100% vacío y formato irregular en `bathrooms_text`:** 14 columnas venían completamente vacías (incluida `bathrooms`). Se rescató la cantidad de baños desde `bathrooms_text` mediante una función con Regex que contempla 48 variantes (`Half-bath` → 0,5, `No bathroom` → 0, `is_shared_bath`) con 0 fallos; luego *permutation importance* confirmó que `bathrooms_num` fue la 3.ª variable más importante (+4.994 ARS).
-- **Monoambientes con `bedrooms == 0`:** existían **3.948 anuncios** con cero dormitorios, lo que provocaba divisiones por cero (`inf`) al calcular `accommodates / bedrooms`. Se resolvió creando la bandera `is_studio` y protegiendo el denominador con `clip(lower=1)`.
+- **`bathrooms` 100% vacío y formato irregular en `bathrooms_text`:** 14 columnas venían completamente vacías (incluida `bathrooms`). Se rescató la cantidad de baños desde `bathrooms_text` mediante una función con Regex que contempla las 48 variantes del dataset crudo (42 en el subconjunto modelado) (`Half-bath` → 0,5, `No bathroom` → 0, `is_shared_bath`) con 0 fallos; luego *permutation importance* respaldó que `bathrooms_num` fue la 3.ª variable más importante (+4.994 ARS).
+- **Monoambientes con `bedrooms == 0`:** existían **3.660 anuncios** con cero dormitorios en el subconjunto modelado (**3.948 en el dataset crudo**), lo que provocaba divisiones por cero (`inf`) al calcular `accommodates / bedrooms`. Se resolvió creando la bandera `is_studio` y protegiendo el denominador con `clip(lower=1)`.
 
 ### A.2 Problemas de *data leakage* (fugas de información)
 
-- **Seis columnas que filtraban directamente el precio:** la auditoría detectó `price_quote_price_per_night` (correlación 1,0000, coincidencia exacta 100%), `price_quote_total_price`, `estimated_revenue_l365d` y campos auxiliares de cotización. Se eliminaron antes de definir `X`.
+- **Seis columnas con fuga de información sobre el precio:** la auditoría detectó `price_quote_price_per_night` (correlación 1,0000, coincidencia exacta 100%), `price_quote_total_price`, `estimated_revenue_l365d` y campos auxiliares de la misma cotización. Se eliminaron antes de definir `X`.
 - **Riesgo de fuga en preprocesamiento:** toda imputación, escalado y codificación *one-hot* se encapsuló en `ColumnTransformer` + `Pipeline` ajustado únicamente sobre entrenamiento tras el split 80/20 estratificado.
 - **Selección inicial mirando `test` (corregida en revisión):** en una primera iteración comparamos Random Forest contra FLAML directamente en `test` para elegir al ganador. Al revisarlo advertimos que eso introducía sesgo de selección (*test leakage*), por lo que pasamos FLAML de `holdout` a **validación cruzada de 5 folds (`eval_method="cv"`)**, comparando los cuatro modelos exclusivamente por **CV MAE** antes de tocar `test`.
 
@@ -266,13 +271,15 @@ A continuación se documentan los principales problemas técnicos, metodológico
 
 - **Configuración de FLAML para regresión:** hizo falta instalar el extra `flaml[automl]` para habilitar `xgboost` y `lightgbm` y corregir un parámetro de partición incompatible con regresión. Con 60 segundos y 5 folds, FLAML evaluó 6 familias y encontró el mejor modelo (`xgboost`, CV MAE 35.029 ARS).
 - **Brecha de error entre segmentos y barrios pequeños:** el MAPE alcanzó 52,5% en anuncios económicos (efecto esperable al minimizar MAE lineal en ARS) y varió mucho en barrios con menos de 30 casos en `test`, por lo que se filtró el análisis por barrio a `n >= 10` y se reportaron ambos indicadores (MAE y MAPE).
+- **Sesgo de selección de AutoML y comparación no estrictamente equivalente:** el CV MAE de FLAML es el mínimo de varias configuraciones, mientras que cada modelo manual es una especificación única; además, FLAML ajustó el `ColumnTransformer` una vez sobre todo `X_train` antes de su CV interna, mientras que los modelos manuales reajustan el pipeline en cada fold. La diferencia de 3,0% frente a Random Forest quedó como indicativa, sin test de significancia ni desvío por fold.
+- **Fuga por anfitrión en la partición aleatoria:** el 63,4% de los anuncios pertenecen a anfitriones con más de una propiedad y el 60,5% de las filas de `test` tienen un anfitrión presente en `train`. Se documentó como limitación y se propuso `GroupShuffleSplit`/`GroupKFold` por `host_id` para una estimación más conservadora.
 
 ### A.4 Problemas humanos, de criterio y de trabajo en equipo
 
 - **Redefinir qué podíamos afirmar a partir de los datos:** inicialmente hablábamos de predecir el “precio justo” de alquiler. Al discutir el origen de los datos entre el grupo vimos que Inside Airbnb solo registra el **precio publicado** por el anfitrión, no transacciones reales; ajustamos el título, los objetivos y las conclusiones para ser rigurosos.
-- **Tendencia inicial a sobrecomplicar el proyecto:** en las primeras versiones incorporamos demasiadas variables y secciones pensadas para despliegue productivo, volviendo el notebook difícil de seguir y defender entre los cuatro integrantes. Acordamos simplificar el alcance a un flujo claro (19 variables, 3 modelos manuales, FLAML y *permutation importance*) donde todo el equipo comprende y puede justificar cada paso.
+- **Tendencia inicial a sobrecomplicar el proyecto:** en las primeras versiones incorporamos demasiadas variables y secciones pensadas para despliegue productivo, volviendo el notebook difícil de seguir y defender en el equipo. Acordamos simplificar el alcance a un flujo claro (19 variables, 3 modelos manuales, FLAML y *permutation importance*) donde todo el equipo comprende y puede justificar cada paso.
 - **Decisiones de criterio sin una única respuesta “correcta”:** debatimos el rango de corte de precios (25.000–900.000 ARS) y qué variables conservar (como reseñas o codificación *one-hot*), aprendiendo que en ML los compromisos deben explicitarse y documentarse con claridad.
-- **Coordinación en Git con notebooks, rutas y entornos distintos:** al editar cuatro personas el mismo `.ipynb` surgieron fricciones reales de equipo: rutas absolutas locales en outputs, diferencias de librerías instaladas entre computadoras, un ID de celda duplicado tras fusionar cambios, celdas ejecutadas fuera de orden y tildes rotas con `?` (como `Econ?mico`) por el encoding de consola en Windows. Se resolvió estandarizando rutas relativas (`../data/listings.csv.gz`), fijando `requirements.txt`, corrigiendo los IDs y re-ejecutando el notebook completo desde un kernel limpio en UTF-8 antes de la entrega final.
+- **Coordinación en Git con notebooks, rutas y entornos distintos:** al editar varias personas el mismo `.ipynb` surgieron fricciones reales de equipo: rutas absolutas locales en outputs, diferencias de librerías instaladas entre computadoras, un ID de celda duplicado tras fusionar cambios, celdas ejecutadas fuera de orden y tildes rotas con `?` (como `Econ?mico`) por el encoding de consola en Windows. Se resolvió estandarizando rutas relativas (`../data/listings.csv.gz`), fijando `requirements.txt`, corrigiendo los IDs y re-ejecutando el notebook completo desde un kernel limpio en UTF-8 antes de la entrega final.
 
 ## Referencias
 
