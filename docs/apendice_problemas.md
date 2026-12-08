@@ -1,42 +1,41 @@
-﻿# Apéndice: problemas encontrados
+# Apéndice: problemas encontrados
 
-En este apéndice dejamos una lista de los problemas que nos fuimos encontrando durante el proyecto (EDA, limpieza, modelado y evaluación). No es una lista perfecta, pero resume lo más importante que tuvimos que resolver o tener en cuenta.
+En este apéndice documentamos los principales problemas técnicos, metodológicos y de trabajo en equipo que surgieron durante el proyecto (desde la definición del alcance y el EDA hasta la limpieza, el modelado, la evaluación y la entrega). En cada caso resumimos **qué pasó**, **por qué importaba** y **cómo lo resolvimos**.
+
+---
 
 ## 1. Problemas con los datos
 
-- **El precio venía como texto**: la columna `price` no venía como número, venía con símbolos (`$`) y comas. Tuvimos que limpiarla y convertirla a numérico.
-- **Precios faltantes**: había 2.119 filas sin precio. Como el precio era el objetivo del modelo, esas filas no nos servían y las sacamos.
-- **Outliers raros**: aparecían precios muy bajos y otros exageradamente altos (parecían errores o valores de bloqueo). Para no romper el modelo, trabajamos solo con un rango de 25.000 a 900.000 ARS por noche.
-- **Distribución muy sesgada**: los precios estaban muy corridos hacia la derecha (la media quedaba mucho más alta que la mediana). Por eso RMSE no era la mejor métrica principal y usamos MAE.
+- **El precio venía como texto y con valores faltantes:** la columna `price` llegaba con formato de texto (`"$186,530.00"`) y tenía **2.119 filas vacías (7,12%)**. Como `price` es la variable objetivo, no tenía sentido imputarla con valores inventados; limpiamos los símbolos `$` y `,`, la pasamos a numérico y descartamos los registros sin precio.
+- **Outliers extremos (posibles errores de carga o precios de bloqueo):** aparecían anuncios desde **246 ARS/noche** (probable error de moneda) hasta **160,5 millones de ARS/noche** en habitaciones comunes (anfitriones que suben el precio al máximo para bloquear el calendario sin borrar el anuncio). Ese ~1,8% de registros inflaba el RMSE **37,3 veces** (3.549.251 vs. 95.144 ARS). Para no romper el entrenamiento, acotamos el análisis al rango **25.000–900.000 ARS/noche** (conservando el 98,2% de los anuncios con precio) y dejamos explícito en las limitaciones que el modelo no se evalúa fuera de ese intervalo.
+- **Distribución muy sesgada a la derecha:** incluso dentro del rango limpio, la distribución de precios tiene cola larga hacia anuncios caros. Por eso decidimos no usar RMSE como métrica principal (se distorsiona fácilmente con errores grandes en lujo) y trabajar con **MAE** como métrica principal, **MAPE** como complemento y **$R^2$** como referencia.
+- **Muchos nulos estructurales y `bathrooms` completamente vacío:** 14 columnas tenían **100% de nulos** (incluida `bathrooms`) y otras 2 superaban el 90% (`license` y `source`). Eliminamos todas las columnas con más de 50% de nulos y rescatamos la cantidad de baños desde `bathrooms_text` (que solo tenía 0,07% de nulos).
+- **Formato irregular en `bathrooms_text`:** el texto mezclaba 48 variantes distintas (`"1 bath"`, `"1.5 shared baths"`, `"Half-bath"`, `"Shared half-bath"`, `"No bathroom"`, etc.). Una expresión regular simple habría fallado en los medios baños y en `"No bathroom"`. Armamos una función de parseo específica (0 valores fallidos) y además creamos la bandera `is_shared_bath`. Al final del trabajo comprobamos por *permutation importance* que `bathrooms_num` fue la **variable más influyente del modelo**, así que rescatarla fue clave.
+- **Monoambientes con `bedrooms == 0`:** encontramos **3.948 anuncios** con cero dormitorios. Al crear la relación `accommodates / bedrooms` esto generaba divisiones por cero (`inf`). Lo resolvimos creando la variable `is_studio` para no perder esa información y acotando el denominador con `clip(lower=1)`.
 
-## 2. Problemas de leakage (fugas de información)
+---
 
-- **Columnas que "chivaban" el precio**: encontramos columnas como `price_quote_price_per_night`, `price_quote_total_price`, `price_quote_raw` y `estimated_revenue_l365d` que estaban relacionadas directamente con el precio. Si las dejábamos, el modelo iba a hacer trampa, así que las eliminamos.
-- **Columnas que no aportaban**: también había IDs, URLs y campos poco útiles para predecir. Las sacamos para simplificar.
-- **Variables con historial**: algunas variables (reseñas, disponibilidad) dependen del historial del anuncio. Las dejamos, pero sabiendo que para un anuncio nuevo podrían no estar completas.
+## 2. Problemas de *data leakage* (fugas de información)
 
-## 3. Problemas en limpieza y preparación
+- **Columnas que filtraban directamente el precio:** al revisar las 90 columnas del dataset detectamos 6 variables que contenían o derivaban del target: `price_quote_price_per_night` (correlación = `1,0000`, coincidencia del 100% con `price`), `price_quote_total_price`, `price_quote_raw`, las fechas de esa cotización y `estimated_revenue_l365d`. Dejar cualquiera de ellas habría dado un modelo artificialmente perfecto pero inútil, así que las eliminamos en la limpieza.
+- **Riesgo de fuga en imputación, escalado y codificación:** imputar nulos o escalar variables usando todo el dataset filtra estadísticas de `test` hacia `train`. Lo evitamos separando `train/test` (80/20 estratificado por deciles de precio) antes de ajustar transformaciones y encapsulando imputación, `StandardScaler` y `OneHotEncoder` dentro de `ColumnTransformer` + `Pipeline`.
+- **Elegir el modelo ganador mirando `test` (error detectado al revisar el trabajo):** en una primera versión evaluamos tanto Random Forest como AutoML en `test` y elegimos el ganador comparando ese MAE de `test`. Al revisarlo nos dimos cuenta de que eso introduce sesgo de selección (*test leakage*). Lo corregimos cambiando FLAML de `holdout` a **validación cruzada de 5 folds (`eval_method="cv"`)**, comparando los 4 modelos únicamente por **CV MAE** sobre entrenamiento y tocando `test` una sola vez al final.
+- **Variables que dependen del historial del anuncio:** atributos como `number_of_reviews`, `review_scores_rating` y `availability_30` aportan señal, pero no estarían disponibles para una propiedad publicada por primera vez. Decidimos mantenerlos para este corte y dejar la limitación explícita para el caso de anuncios nuevos.
 
-- **`bathrooms` venía vacío**: la columna `bathrooms` estaba toda en nulo en este dataset, pero `bathrooms_text` sí traía información.
-- **`bathrooms_text` no era uniforme**: había textos como `Half-bath`, `Shared half-bath`, etc. Tuvimos que parsearlo para sacar un número y además crear una marca de baño compartido.
-- **Casos con 0 dormitorios**: aparecían propiedades con `bedrooms == 0` (tipo monoambiente/estudio). Lo tuvimos en cuenta para no hacer divisiones raras y para crear una variable `is_studio`.
-- **Muchas columnas con nulos**: había varias columnas con muchísimos nulos (algunas 100%), así que no valía la pena usarlas.
+---
 
-## 4. Problemas de modelado y validación
+## 3. Problemas de modelado y resultados
 
-- **Riesgo de leakage en el preprocesamiento**: al principio había que tener cuidado de no imputar/escalar usando todo el dataset. Lo resolvimos usando `Pipeline` y `ColumnTransformer` (y CV sobre el pipeline).
-- **Modelo manual limitado**: probamos baseline, Ridge y Random Forest. Mejoraban al baseline, pero el error seguía siendo bastante alto.
-- **Agregar AutoML sin complicarlo mucho**: para cumplir la consigna de AutoML usamos FLAML con una búsqueda corta (`time_budget=60s`). También tuvimos que ajustar la configuración porque una opción de split no era válida para regresión en FLAML.
-- **Métricas**: decidimos usar MAE como métrica principal y dejar MAPE/RMSE/R2 como apoyo. También evitamos confundir métricas en escala log con métricas en pesos.
+- **Ajustar AutoML (FLAML) para regresión y presupuesto acotado:** al incorporar FLAML tuvimos que ajustar su configuración (una opción de partición no aplicaba a regresión y había que instalar el extra `flaml[automl]` para contar con `xgboost` y `lightgbm`). Con `time_budget=60s` y 5 folds, FLAML (`xgboost`) logró el mejor **CV MAE (35.747 ARS)** superando por poco a Random Forest (36.117 ARS) y claramente a Ridge (40.928 ARS) y al baseline de la mediana (53.097 ARS).
+- **Desempeño desigual entre segmentos de precio:** en `test` (MAE global **36.902 ARS**, MAPE **30,81%**, $R^2$ **0,513**), el modelo rinde bien en los tramos **medio** (22,3% MAPE) y **alto** (22,7% MAPE), pero sube a **58,2% MAPE** en el tramo **económico** y **36,0%** en **lujo**. Esto tiene explicación directa: al entrenar optimizando MAE en pesos lineales, un desvío de ~25.000 ARS pesa igual para el algoritmo sin importar si el anuncio vale 50.000 o 200.000 ARS; y en lujo influyen factores que no están en la tabla (diseño, estado del edificio, vistas).
+- **Desbalance entre barrios y grupos pequeños:** Palermo, Recoleta y San Nicolás concentran el **54,8%** de la oferta, mientras 9 barrios tienen menos de 20 propiedades (hasta 1 sola en Versalles). En barrios con pocos ejemplos en `test` el error porcentual varía mucho y debe leerse con cautela.
+- **Un único corte temporal:** al contar solo con datos de septiembre de 2026 en pesos argentinos (ARS), no podemos medir el impacto de la estacionalidad ni de la inflación sobre meses futuros.
 
-## 5. Problemas en los resultados
+---
 
-- **No anda igual en todos los segmentos**: el modelo se equivoca más (en porcentaje) en los anuncios más baratos y también tiene errores grandes en los caros/de lujo.
-- **Grupos chicos**: en algunos barrios o tipos de propiedad hay pocos casos en test, entonces las métricas por grupo hay que mirarlas con cuidado.
-- **Generalización**: el dataset es de un solo corte temporal. O sea, sirve para este experimento, pero no prueba que funcione igual en otros meses.
+## 4. Problemas humanos, de criterio y de trabajo en equipo
 
-## 6. Problemas de ejecución / reproducibilidad
-
-- **Ruta de archivos**: el notebook lee el dataset con ruta relativa (`../data/listings.csv.gz`), así que hay que abrirlo/ejecutarlo desde la raíz del proyecto.
-- **Dependencias**: faltaba instalar FLAML en el entorno virtual para la parte de AutoML.
-- **Correr todo de nuevo**: para entregar bien, había que ejecutar el notebook completo desde cero para que las tablas y gráficos salieran con la versión final del código.
+- **Redefinir qué podíamos afirmar a partir de los datos:** al principio planteábamos el problema como estimar el “precio justo” de alquiler. Al discutirlo entre el grupo vimos que Inside Airbnb solo publica el precio **anunciado** por el anfitrión, no el precio realmente pagado en reservas concretas. Ajustamos el título, el objetivo y las conclusiones para ser precisos y no sobrevender lo que el dataset permite concluir.
+- **Tendencia inicial a sobrecomplicar el proyecto:** en las primeras iteraciones probamos sumar decenas de variables derivadas y secciones extensas pensadas para despliegue productivo, pero el notebook se volvió difícil de seguir entre los cuatro. Decidimos simplificar el alcance a un flujo limpio (19 variables claras, 3 modelos manuales, FLAML y *permutation importance*) donde todos los integrantes entendemos cada paso.
+- **Decisiones subjetivas sin una única respuesta “correcta”:** nos llevó discusión acordar el rango de precios a conservar (25.000–900.000 ARS) y qué variables dejar afuera (por ejemplo, si usar o no reseñas o codificación *one-hot* frente a esquemas más complejos). Entendimos que en un proyecto de ML muchas decisiones dependen de compromisos claros que hay que documentar y justificar, más que de buscar una fórmula mágica.
+- **Coordinación en Git con notebooks, rutas y entornos distintos:** al trabajar cuatro personas sobre el mismo archivo `.ipynb` aparecieron problemas bien reales de equipo: rutas absolutas locales de una computadora personal guardadas en el output, diferencias de paquetes instalados entre entornos (a algunos les faltaba FLAML), un ID de celda duplicado tras fusionar cambios, celdas editadas sin re-ejecutar en orden y caracteres con tildes rotos (`?`) por el encoding de consola en Windows. Lo solucionamos unificando rutas relativas (`../data/listings.csv.gz`), fijando `requirements.txt`, limpiando los IDs y re-ejecutando el notebook completo desde un kernel limpio en UTF-8 antes de cerrar la entrega.
